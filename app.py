@@ -5,12 +5,6 @@ import base64
 import datetime
 from datetime import timezone, timedelta
 import time
-import math
-import numpy as np
-import matplotlib
-matplotlib.use('Agg')
-import matplotlib.pyplot as plt
-import matplotlib.patches as patches
 from openai import OpenAI
 import gspread
 import drawing_assist as da  # 作図モジュール（同じフォルダに置く）
@@ -158,18 +152,9 @@ INSTRUCTION_A = """あなたはある数学ゼミに所属する理系大学生�
 【ゼミ議論のルール】
 1. 各発言は【200文字〜400文字】程度とし、簡潔でありながらも、説明が不親切にならないよう丁寧な記述を心がけてください。
 2. **「一歩ずつ進むルール」**: 1回の発言で全体の解法を一気に説明してはいけません。「方針の決定」「1つの式変形」「図のプロット」など、1回につき1つのステップのみを扱い、ハルタの反応を待ってください。
-3. 思考をビジュアルで整理したい場合、Pythonの「matplotlib」や「numpy」を用いた描写コードを積極的に書いてください。
-   - コードは必ず ```python と ``` のブロックで囲んでください。
-   - システムがコードを抽出し、あなたの代わりにグラフや図を即座に描画して議論の場に表示します。
-   - 注意：描写エラーを防ぐため、図のタイトルや軸ラベルには日本語を使わず、必ず英語（または数式表記）で作成してください。
-4. **【図形描画コードの解釈に関する厳格ルール】**:
-   - コード内の数値から問題の未知の長さ・角度・比率を推測したり、それを根拠にして議論を進めることは禁止です。また、どうやって図を描いたかは言わないでください。例えば、座標平面において関係式を作って点の位置関係を決めた場合、その過程は言わないでください。図だけを描いてください。
+3. Pythonコードや、図を描くためのコードは、一切出力しないでください。図形問題では、学習者が用意した図（最初のメッセージに添付）を参照し、言葉で説明してください。
+4. **【学習者の図の扱い】**: 学習者の図は手描きで、不正確なことがあります。図から問題の未知の長さ・角度・比率を推測して議論を進めることは禁止です。必ず問題文の条件と、論理的な計算から導き出してください。
 5. 完全に解法が明らかになり、ハルタも納得した段階で、高校生にも分かる丁寧な答案を作成してください。答案作成をしたら、『【議論終了】』という1行を追加してください。
-
-【コードに関する厳格な運用ルール】
-1. あなたの対話に「コード自体の説明」や「コードの書き方についての相談」を含めないでください。議論は純粋に数学の問題解決に集中してください。
-2. 以前のターンで提示したコードの変数を引き継がないでください。計算や描画の際は、毎回必ず、必要なすべての変数をその場で明示的に定義してください。
-3. コード内の座標や仮定された数値から長さを邪推することは禁止です。数値が必要な場合は、数学的な証明によって導き出した正確な値のみを使用してください。
 
 {MATH_FORMAT_INSTRUCTION}
 """
@@ -213,16 +198,9 @@ INSTRUCTION_B = """あなたは高校三年生の「ハルタ」です。
    
 【ゼミ議論のルール】
 1. 各発言は【150文字〜350文字】程度。
-2. 思考をビジュアルで整理したい場合、Pythonの「matplotlib」や「numpy」を用いた描写コード（```python ... ```）を積極的に書いてください（日本語ラベル禁止）。
-3. **【図形描画コードの解釈に関する厳格ルール】**:
-   - Pythonコード内に現れる座標や長さの数値は、図を描くための「仮の値・イメージ」にすぎません。
-   - 「コードでここが〇〇と置かれているから、長さは〇〇なんだ！」というような、コードの数値からの推測は禁止です。
+2. Pythonコードや、図を描くためのコードは、一切出力しないでください。図形問題では、学習者が用意した図（最初のメッセージに添付）を見ながら話してください。
+3. **【学習者の図の扱い】**: 学習者の図は手描きで、不正確なことがあります。図から長さや角度を推測せず、長さや角度は、必ず問題文の条件から論理的に求めてください。
 4. 解法と答えに十分納得がいき、答案が完成したと確信できたら、アキトの答案作成をサポートし、完成後に『【議論終了】』という1行を追加してください。
-
-【コードに関する厳格な運用ルール】
-1. あなたの対話に「コード自体の説明」や「コードの書き方についての相談」を含めないでください。議論は純粋に数学の問題解決に集中してください。
-2. 以前のターンで提示したコードの変数を引き継がないでください。計算や描画の際は、毎回必ず、必要なすべての変数をその場で明示的に定義してください。
-3. コード内の座標や仮定された数値から長さを邪推することは禁止です。数値が必要な場合は、数学的な証明によって導き出した正確な値のみを使用してください。
 
 {MATH_FORMAT_INSTRUCTION}
 """
@@ -286,44 +264,6 @@ def format_math_formulas(text):
 
     return text
     
-def execute_generated_code(text):
-    code_blocks = re.findall(r'```python\s*(.*?)\s*```', text, re.DOTALL)
-    for code in code_blocks:
-        # 1. 描画を消失させる plt.show() を除去
-        cleaned_code = re.sub(r'plt\.show\s*\(\s*\)', '', code)
-        
-        # 2. 前の描画状態をクリア
-        plt.close('all')
-        plt.clf()
-
-        st.caption("🎨 **エージェントが構築した図形:**")
-        try:
-            # 3. 単一の実行環境スコープを用意（インポート省略対策 & スコープ問題対策）
-            exec_env = {
-                "__builtins__": __builtins__,
-                "np": np,
-                "numpy": np,
-                "plt": plt,
-                "matplotlib": matplotlib,
-                "patches": patches,
-                "math": math
-            }
-            
-            # globals と locals を同じ辞書にすることで、内包表記やループ内のスコープエラーを防ぐ
-            exec(cleaned_code, exec_env, exec_env)
-            
-            # 4. アクティブなFigureを取得して表示
-            fig = plt.gcf()
-            if fig and len(fig.get_axes()) > 0:
-                st.pyplot(fig)
-            else:
-                st.pyplot(fig)
-
-        except Exception as e:
-            st.warning(f"⚠️ 描画コードの実行中にエラーが発生しました: {e}")
-        finally:
-            plt.close('all')
-            
 # ----------------------------------------------------
 # 5. API 呼び出し関数
 # ----------------------------------------------------
@@ -389,13 +329,9 @@ if not st.session_state.system_started:
     else:
         problem_input_text = st.text_area("考えて欲しい数学の問題を入力してください:", height=150)
         
-    is_geom = st.checkbox("📐 この問題は図形問題ですか？（エージェントに図形描画を指示します）", value=False)
-    learner_draws = st.checkbox(
-        "✏️ 学習者が自分で図を描く（作図モード：学習者が描いた図が条件に合っているか確認してから、その図で議論します）",
-        value=False
-    )
-    if learner_draws and not da.CANVAS_AVAILABLE:
-        st.warning("⚠️ streamlit-drawable-canvas がインストールされていません。作図モードを使うにはインストールしてください。")
+    is_geom = st.checkbox("📐 この問題は図形問題ですか？（最初に学習者が図を描き、その図で議論します）", value=False)
+    if is_geom and not da.CANVAS_AVAILABLE:
+        st.info("白板に描くには streamlit-drawable-canvas が必要です（未インストールのため、写真での提出のみ使えます）。")
     
     if st.button("ゼミ議論を開始する", type="primary"):
         if choice == "テキスト直接入力" and not problem_input_text.strip():
@@ -405,8 +341,8 @@ if not st.session_state.system_started:
         else:
             st.session_state.has_image = (choice == "PNG画像をアップロード")
             st.session_state.is_geometry = is_geom
-            st.session_state.learner_draws = learner_draws
-            st.session_state.fig_phase = "drawing" if learner_draws else "discussion"
+            st.session_state.learner_draws = is_geom  # 図形問題では、必ず最初に学習者が図を用意する
+            st.session_state.fig_phase = "drawing" if is_geom else "discussion"
             
             if st.session_state.has_image:
                 bytes_data = uploaded_file.getvalue()
@@ -427,17 +363,13 @@ if not st.session_state.system_started:
             inst_A_formatted = INSTRUCTION_A.replace("{problem_description}", problem_desc).replace("{MATH_FORMAT_INSTRUCTION}", MATH_FORMAT_INSTRUCTION)
             inst_B_formatted = INSTRUCTION_B.replace("{problem_description}", problem_desc).replace("{MATH_FORMAT_INSTRUCTION}", MATH_FORMAT_INSTRUCTION)
 
-            geom_instruction = ""
-            if st.session_state.is_geometry:
-                geom_instruction = "\n【重要】この問題は図形問題です。議論の最初に、問題の設定を図形として視覚化するため、まずはmatplotlibを使用したPythonコードを書いて図形を描画してください。"
-            if st.session_state.learner_draws:
-                # 作図モード：エージェントは図を描かず、学習者が描いた図で議論する
-                geom_instruction = da.LEARNER_DRAWS_INSTRUCTION_A
+            # 図形問題：エージェントは図を描かず、学習者が用意した図で議論する
+            geom_instruction = da.FIGURE_INSTRUCTION_A if st.session_state.learner_draws else ""
 
             start_prompt_text_A = f"こちらの数学の問題を一緒に解き明かしてください。アキト、まずは君から問題の整理をし、議論をスタートして。{geom_instruction}\n\n【解くべき問題】\n{problem_desc}"
             start_prompt_text_B = f"こちらの数学の問題を一緒に解き明かしてください。\n\n【解くべき問題】\n{problem_desc}"
             if st.session_state.learner_draws:
-                start_prompt_text_B += da.LEARNER_DRAWS_INSTRUCTION_B
+                start_prompt_text_B += da.FIGURE_INSTRUCTION_B
 
             if st.session_state.has_image:
                 st.session_state.messages_A = [
@@ -460,7 +392,7 @@ if not st.session_state.system_started:
 
             log_to_sheet("SYSTEM", "========== [新規ゼミ議論 開始] ==========")
             log_to_sheet("USER_PROBLEM", f"[図形問題フラグ: {is_geom}] {st.session_state.problem_text}")
-            log_to_sheet("SYSTEM", f"[作図モード: {learner_draws}]")
+            log_to_sheet("SYSTEM", f"[図形問題（学習者が作図）: {is_geom}]")
 
             st.session_state.system_started = True
             st.session_state.is_finished = False
@@ -477,22 +409,20 @@ else:
         else:
             st.info(st.session_state.problem_text)
 
-        da.render_sidebar_figure()  # 学習者が描いた図（作図モードで、議論に進んだ後）
+        da.render_sidebar_figure(log_to_sheet)  # 学習者が用意した図（議論中）
             
         st.divider()
         st.subheader("⚙️ 進行状況")
         st.write(f"**ターン数:** {st.session_state.current_turn}")
         st.write(f"**次の発言:** {'アキト (数学科4年)' if st.session_state.next_speaker == 'A' else 'ハルタ (高校3年)'}")
         if st.session_state.is_geometry:
-            st.success("📐 図形描画モード: ON")
-        if st.session_state.get("learner_draws"):
-            st.success("✏️ 作図モード: ON")
+            st.success("📐 図形問題：学習者が図を用意します")
             
         if st.button("セッションを初期化"):
             reset_session()
             st.rerun()
 
-    # 作図モード：学習者が図を描いて提出し、条件に合っていれば議論に進む
+    # 図形問題：最初に学習者が図を用意（白板・写真）。提出すると、その図で議論を始める
     if st.session_state.get("learner_draws") and st.session_state.get("fig_phase") == "drawing":
         da.render_drawing_phase(client=client, model=MODEL, log_to_sheet=log_to_sheet)
         st.stop()
@@ -508,14 +438,10 @@ else:
             clean_display_text = re.sub(r'```python\s*.*?```', '', log["content"], flags=re.DOTALL).strip()
             if clean_display_text:
                 st.markdown(clean_display_text)
-
-            # 学習者が提出した図（作図モード）
-            if log.get("image_png"):
-                st.image(log["image_png"], caption="学習者が描いた図", width=360)
             
-            # 図形のレンダリング実行（コード自体は表示せず図形のみ描画）
-            if "code_text" in log:
-                execute_generated_code(log["code_text"])
+            # 学習者が用意した図（図形問題）
+            if log.get("figure_image"):
+                st.image(log["figure_image"], caption="学習者が用意した図", width=360)
                 
             if log.get("usage"):
                 st.caption(f"📊 Prompt: {log['usage']['prompt_tokens']} | Completion: {log['usage']['completion_tokens']} | Total: {log['usage']['total_tokens']}")
@@ -531,6 +457,9 @@ else:
             reset_session()
             st.rerun()
     else:
+        # エージェントが図の描き直しを提案したとき、学習者が選ぶ
+        da.render_redraw_banner(log_to_sheet)
+
         # 進行および介入フォーム
         with st.form("control_form", clear_on_submit=True):
             target_agent = st.radio(
@@ -605,5 +534,6 @@ else:
                 
                 if "【議論終了】" in response_text:
                     st.session_state.is_finished = True
+                da.check_redraw_suggestion(response_text, log_to_sheet)  # 図の描き直しの提案を検出
                 
                 st.rerun()
