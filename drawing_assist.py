@@ -474,8 +474,11 @@ def attach_figure_to_messages():
         msgs[1] = {"role": msgs[1]["role"], "content": new}
 
 
-def submit_figure(img, source, result, log_to_sheet):
-    """図を提出して、議論の段階に進む（図が間違っていても止めない）。"""
+SOURCE_JA = {"whiteboard": "白板", "photo_upload": "写真", "photo_camera": "カメラ"}
+
+
+def register_submission(img, source, result, log_to_sheet):
+    """図の提出を、状態とログに記録する（提案システムと、単一解答システムで共通）。描き直しなら True を返す。"""
     s = st.session_state
     img_bytes, mime = img
     m = compute_metrics() if source == "whiteboard" else {"attempt": s.fig_attempts + 1}
@@ -486,18 +489,7 @@ def submit_figure(img, source, result, log_to_sheet):
     s.fig_reading = result.get("reading") or {}
     s.fig_phase = "discussion"
     s.fig_redraw_suggested = False
-    attach_figure_to_messages()
-
     redraw = s.fig_attempts > 1
-    if redraw:
-        notice = ("【学習者が図を描き直しました】最初のメッセージの図を、新しい図に差し替えました。"
-                  "新しい図を使って、議論を続けてください。")
-        s.messages_A.append({"role": "user", "content": notice})
-        s.messages_B.append({"role": "user", "content": notice})
-    label = "図を描き直しました" if redraw else "図を提出しました"
-    s.discussion_log.append({"role": "user", "speaker": "学習者（作図）",
-                             "content": f"✏️ {label}（{ {'whiteboard': '白板', 'photo_upload': '写真', 'photo_camera': 'カメラ'}[source] }）",
-                             "usage": None, "figure_image": img_bytes})
     s.fig_attempt_log.append({"attempt": s.fig_attempts, "source": source, "verdict": result.get("verdict"),
                               "solvable": result.get("solvable_from_figure"),
                               "issue_types": [i["type"] for i in result.get("issues", [])]})
@@ -518,6 +510,27 @@ def submit_figure(img, source, result, log_to_sheet):
                 f.write(img_bytes)
         except Exception:
             pass
+    return redraw
+
+
+def figure_log_entry(img_bytes, source, redraw):
+    """議論ログ（画面表示用）に入れる、図の提出の1件。"""
+    label = "図を描き直しました" if redraw else "図を提出しました"
+    return {"role": "user", "speaker": "学習者（作図）", "content": f"✏️ {label}（{SOURCE_JA[source]}）",
+            "usage": None, "figure_image": img_bytes}
+
+
+def submit_figure(img, source, result, log_to_sheet):
+    """図を提出して、議論の段階に進む（図が間違っていても止めない）。"""
+    s = st.session_state
+    redraw = register_submission(img, source, result, log_to_sheet)
+    attach_figure_to_messages()
+    if redraw:
+        notice = ("【学習者が図を描き直しました】最初のメッセージの図を、新しい図に差し替えました。"
+                  "新しい図を使って、議論を続けてください。")
+        s.messages_A.append({"role": "user", "content": notice})
+        s.messages_B.append({"role": "user", "content": notice})
+    s.discussion_log.append(figure_log_entry(img[0], source, redraw))
     st.rerun()
 
 
@@ -588,14 +601,12 @@ def log_summary_once(log_to_sheet):
 # ----------------------------------------------------
 # 画面
 # ----------------------------------------------------
-def render_drawing_phase(client, model, log_to_sheet):
-    """図の用意の段階：白板に描く／写真を読み込む。提出すると、そのまま議論に進む。"""
+def render_figure_input(heading, caption, submit_label):
+    """図の入力（白板・写真・カメラ）と提出ボタン。提出されたとき、(画像, 入力方法) を返す。"""
     init_state()
     s = st.session_state
-    redraw = s.fig_attempts > 0
-    st.subheader("✏️ 図を描き直してください" if redraw else "✏️ まず、問題の図を用意してください")
-    st.caption("問題の条件を、自分で図にしてください。点の名前や、分かっている長さ・角も書き込みます。"
-               "図は、間違っていても構いません。提出すると、まずその図で議論を始めます。")
+    st.subheader(heading)
+    st.caption(caption)
     mode = st.radio("図の入力方法", INPUT_MODES, horizontal=True, key="fig_input_mode")
     source = SOURCE_OF[mode]
     ver = f"{s.get('draw_canvas_version', 0)}_{s.fig_attempts}"
@@ -623,20 +634,37 @@ def render_drawing_phase(client, model, log_to_sheet):
             except Exception:
                 st.error("画像を読み込めませんでした。別の画像を選んでください。")
 
-    if st.button("📤 図を提出して、議論に進む", type="primary", key="fig_submit"):
+    submitted = None
+    if st.button(submit_label, type="primary", key="fig_submit"):
         if mode == "白板に描く":
             img = snapshot_image()
         if img is None:
             st.warning("まだ図がありません。" + ("描いてから" if mode == "白板に描く" else "写真を選んでから") + "提出してください。")
         else:
-            with st.spinner("図を読み取っています…"):
-                result = read_figure(client, model, img[0], img[1])
-            submit_figure(img, source, result, log_to_sheet)
+            submitted = (img, source)
 
     with st.expander("🔧 作図の状態（うまく動かないとき確認）"):
         st.json({"入力方法": mode, "キャンバスの図形データ": s.draw_debug.get("canvas_json_received"),
                  "キャンバスの画像データ": s.draw_debug.get("image_data_received"), "ストローク数": s.draw_last_count,
                  "提出回数": s.fig_attempts, "セッションID": s.draw_session_id})
+    return submitted
+
+
+def render_drawing_phase(client, model, log_to_sheet):
+    """図の用意の段階：白板に描く／写真を読み込む。提出すると、そのまま議論に進む。"""
+    init_state()
+    s = st.session_state
+    redraw = s.fig_attempts > 0
+    got = render_figure_input(
+        "✏️ 図を描き直してください" if redraw else "✏️ まず、問題の図を用意してください",
+        "問題の条件を、自分で図にしてください。点の名前や、分かっている長さ・角も書き込みます。"
+        "図は、間違っていても構いません。提出すると、まずその図で議論を始めます。",
+        "📤 図を提出して、議論に進む")
+    if got:
+        img, source = got
+        with st.spinner("図を読み取っています…"):
+            result = read_figure(client, model, img[0], img[1])
+        submit_figure(img, source, result, log_to_sheet)
 
 
 def render_sidebar_figure(log_to_sheet):
