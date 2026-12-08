@@ -8,6 +8,7 @@ import time
 from openai import OpenAI
 import gspread
 import drawing_assist as da  # 作図モジュール（同じフォルダに置く）
+import experiment_log as ex  # 実験用ログ・参加者ID管理（同じフォルダに置く）
 
 # ----------------------------------------------------
 # 1. ページ初期設定
@@ -63,7 +64,7 @@ def init_gspread():
             
         gc = gspread.service_account_from_dict(creds_dict)
         spreadsheet = gc.open_by_key(SPREADSHEET_ID)
-        return spreadsheet.get_worksheet(0)
+        return ex.open_log_worksheet(spreadsheet)  # ログは「シート2」タブに書く（なければ作る）
     except Exception as e:
         st.error(f"❌ スプレッドシート接続失敗: {type(e).__name__} - {e}")
         return None
@@ -80,7 +81,7 @@ def log_to_sheet(speaker, content, usage=None, turn="-"):
             c_tok = usage.get("completion_tokens", 0) if usage else 0
             t_tok = usage.get("total_tokens", 0) if usage else 0
             
-            row = [timestamp, MODEL, turn, speaker, content, p_tok, c_tok, t_tok]
+            row = [timestamp, MODEL, turn, speaker, content, p_tok, c_tok, t_tok] + ex.row_extras(speaker)
             worksheet.append_row(row)
         except Exception as e:
             st.sidebar.warning(f"スプレッドシート記録エラー: {e}")
@@ -91,10 +92,12 @@ def reset_session():
             "discussion_log", "system_started", "is_finished", 
             "problem_text", "has_image", "is_geometry", "image_content", "image_bytes"]
     da.log_summary_once(log_to_sheet)  # 作図の全体の記録を残してからリセット
+    ex.log_task_end_once(log_to_sheet, "reset")  # 終わっていなければ、課題の終了（中断）を記録
     for key in keys:
         if key in st.session_state:
             del st.session_state[key]
     da.reset_state()  # 作図モジュールの状態もリセット
+    ex.end_session()  # 参加者IDは残して、課題の情報を消す
 
 # ----------------------------------------------------
 # 3. プロンプト定義
@@ -304,9 +307,11 @@ def get_ai_response(messages, turn, has_image):
                 return res_text, usage_info
 
         except Exception as e:
+            log_to_sheet("API_ERROR", f"{type(e).__name__}: {e}", turn=turn)  # 失敗も記録する
             time.sleep(3)
             retries -= 1
 
+    log_to_sheet("API_FAILED", "再試行がすべて失敗しました", turn=turn)
     return None, None
     
 # ----------------------------------------------------
@@ -333,12 +338,17 @@ if not st.session_state.system_started:
     if is_geom and not da.CANVAS_AVAILABLE:
         st.info("白板に描くには streamlit-drawable-canvas が必要です（未インストールのため、写真での提出のみ使えます）。")
     
+    ex.render_participant_form(ex.CONDITION_PROPOSED)  # 参加者ID・課題番号・問題ID・実験条件
+
     if st.button("ゼミ議論を開始する", type="primary"):
         if choice == "テキスト直接入力" and not problem_input_text.strip():
             st.error("❌ 問題文テキストを入力してください。")
         elif choice == "PNG画像をアップロード" and uploaded_file is None:
             st.error("❌ 問題画像をアップロードしてください。")
+        elif not ex.participant_ok():
+            st.error("❌ 参加者IDを、半角英数字で入力してください（例: P01）。")
         else:
+            ex.begin_session(condition=ex.CONDITION_PROPOSED, prompts=INSTRUCTION_A + INSTRUCTION_B, model=MODEL)  # 以降のログに、参加者IDなどが付く
             st.session_state.has_image = (choice == "PNG画像をアップロード")
             st.session_state.is_geometry = is_geom
             st.session_state.learner_draws = is_geom  # 図形問題では、必ず最初に学習者が図を用意する
@@ -393,6 +403,7 @@ if not st.session_state.system_started:
             log_to_sheet("SYSTEM", "========== [新規ゼミ議論 開始] ==========")
             log_to_sheet("USER_PROBLEM", f"[図形問題フラグ: {is_geom}] {st.session_state.problem_text}")
             log_to_sheet("SYSTEM", f"[図形問題（学習者が作図）: {is_geom}]")
+            ex.log_task_start(log_to_sheet, st.session_state.problem_text, is_geom, st.session_state.has_image)
 
             st.session_state.system_started = True
             st.session_state.is_finished = False
@@ -410,6 +421,7 @@ else:
             st.info(st.session_state.problem_text)
 
         da.render_sidebar_figure(log_to_sheet)  # 学習者が用意した図（議論中）
+        ex.render_sidebar_info()  # 参加者IDと課題番号（入力ミスに気づくため）
             
         st.divider()
         st.subheader("⚙️ 進行状況")
@@ -453,6 +465,7 @@ else:
         st.balloons()
         st.success("🤝 議論が完了しました！お疲れ様でした。")
         da.log_summary_once(log_to_sheet)  # 作図の全体の記録をスプレッドシートに残す
+        ex.log_task_end_once(log_to_sheet, "finished")  # 課題の終了を記録
         if st.button("🔄 次の新しい問題を解く"):
             reset_session()
             st.rerun()
