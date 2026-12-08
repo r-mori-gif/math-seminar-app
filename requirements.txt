@@ -1,6 +1,5 @@
-streamlit>=1.37
+streamlit>=1.30
 openai
 gspread
-matplotlib
 Pillow
 streamlit-drawable-canvas-fix
