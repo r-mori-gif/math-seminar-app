@@ -9,6 +9,7 @@ from openai import OpenAI
 import gspread
 import drawing_assist as da  # 作図モジュール（同じフォルダに置く）
 import experiment_log as ex  # 実験用ログ・参加者ID管理（同じフォルダに置く）
+from math_format import format_math_formulas  # 数式の表示の補正（同じフォルダに置く）
 
 # ----------------------------------------------------
 # 1. ページ初期設定
@@ -226,47 +227,8 @@ def clean_messages_for_api(messages, keep_image=False):
             cleaned.append({"role": role, "content": content})
     return cleaned
 
-def format_math_formulas(text):
-    if not text:
-        return text
+# 数式の表示の補正は、共通モジュール math_format.py を使う（提案システムと単一解答で同じ処理）
 
-    # 基本的な括弧表記の置換
-    text = text.replace(r'\[', '$$').replace(r'\]', '$$')
-    text = text.replace(r'\(', '$').replace(r'\)', '$')
-
-    lines = text.split('\n')
-    fixed_lines = []
-
-    for line in lines:
-        stripped = line.strip()
-
-        # パターンA: 行頭が '=' や '\qquad', '\frac' などのLaTeX数式で始まり、末尾にだけ '$$' がある場合
-        # 例: =(t^2...)$$ や \qquad t=...$$
-        if re.match(r'^[=\\].*?\$\$$', stripped) and not stripped.startswith('$$'):
-            line = '$$ ' + stripped
-
-        # パターンB: 行頭に '$$' があり、末尾に '$$' がない場合
-        elif stripped.startswith('$$') and stripped.count('$$') == 1:
-            line = line + ' $$'
-
-        # パターンC: 行の途中に単独で '$$' があり、手前が数式らしい記述の場合
-        # 例: = (式) $$ ここからは文章...
-        elif '$$' in line and line.count('$$') % 2 != 0:
-            # 行頭から最初の '$$' までの間に LaTeX 記号があるかチェック
-            prefix, suffix = line.split('$$', 1)
-            if any(char in prefix for char in ['\\', '^', '_', '{', '}', '=']):
-                line = '$$ ' + prefix.strip() + ' $$ ' + suffix.strip()
-
-        fixed_lines.append(line)
-
-    text = '\n'.join(fixed_lines)
-
-    # 全体を通して $ や $$ の整合性をチェック（奇数個なら末尾を補正して赤文字エラーを防ぐ）
-    if text.count('$$') % 2 != 0:
-        text += '$$'
-
-    return text
-    
 # ----------------------------------------------------
 # 5. API 呼び出し関数
 # ----------------------------------------------------
