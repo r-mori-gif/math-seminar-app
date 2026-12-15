@@ -254,7 +254,7 @@ else:
         got = da.render_figure_input(
             "✏️ 図を描き直してください" if redraw else "✏️ まず、問題の図を用意してください",
             "問題の条件を、自分で図にしてください。点の名前や、分かっている長さ・角も書き込みます。"
-            "図は、間違っていても構いません。提出すると、問題と図を、生成AIに渡します。",
+            "図は、間違っていても構いません。提出すると、問題と図をAIに渡します。",
             "📤 図を提出する")
         if got:
             img, source = got
@@ -271,7 +271,7 @@ else:
 
     # 生成AIの返答を作る（最初の解答、または、続きの質問への返答）
     if st.session_state.bl_need_reply and not st.session_state.is_finished:
-        with st.spinner("🤖 生成AIが回答を作成しています…"):
+        with st.spinner("🤖 AIが回答を作成しています…"):
             reply, usage = call_ai(st.session_state.messages, st.session_state.current_turn)
         st.session_state.bl_need_reply = False
         if reply:
@@ -306,11 +306,11 @@ else:
             st.rerun()
     else:
         if st.session_state.bl_failed:
-            st.error("生成AIの返答を取得できませんでした。")
+            st.error("AIの返答を取得できませんでした。")
             if st.button("もう一度試す"):
                 st.session_state.bl_need_reply = True
                 st.rerun()
-        question = st.chat_input("生成AIに質問する")
+        question = st.chat_input("AIに質問する")
         if question and question.strip():
             st.session_state.discussion_log.append({"role": "user", "speaker": "ユーザー（あなた）",
                                                     "content": question, "usage": None})
