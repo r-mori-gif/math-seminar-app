@@ -24,8 +24,8 @@ from math_format import format_math_formulas  # 数式の表示の補正。提�
 # ----------------------------------------------------
 # 1. ページ初期設定
 # ----------------------------------------------------
-st.set_page_config(page_title="数学問題の解答（生成AI）", layout="wide")
-st.title("数学問題の解答（生成AI）")
+st.set_page_config(page_title="数学問題解決の学習支援", layout="wide")
+st.title("数学問題解決の学習支援")
 
 SESSION_DEFAULTS = {
     "messages": [],            # APIに渡す会話の履歴
