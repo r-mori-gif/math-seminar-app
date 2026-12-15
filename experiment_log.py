@@ -72,7 +72,6 @@ def render_participant_form(condition):
                         value=int(s.get("exp_next_task_no", 1)), step=1, key="exp_in_task")
     with c3:
         st.text_input("問題ID（任意。例: A1）", key="exp_in_problem")
-    st.caption(f"実験条件: {condition}")
 
 
 def participant_ok():
