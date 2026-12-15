@@ -302,7 +302,7 @@ if not st.session_state.system_started:
     
     ex.render_participant_form(ex.CONDITION_PROPOSED)  # 参加者ID・課題番号・問題ID・実験条件
 
-    if st.button("ゼミ議論を開始する", type="primary"):
+    if st.button("開始する", type="primary"):
         if choice == "テキスト直接入力" and not problem_input_text.strip():
             st.error("❌ 問題文テキストを入力してください。")
         elif choice == "PNG画像をアップロード" and uploaded_file is None:
