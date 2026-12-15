@@ -14,8 +14,8 @@ from math_format import format_math_formulas  # 数式の表示の補正（同�
 # ----------------------------------------------------
 # 1. ページ初期設定
 # ----------------------------------------------------
-st.set_page_config(page_title="数学ゼミ議論シミュレータ", layout="wide")
-st.title("数学ゼミ議論シミュレーション")
+st.set_page_config(page_title="数学問題解決の学習支援", layout="wide")
+st.title("数学問題解決の学習支援")
 
 # セッション状態の初期化
 if "messages_A" not in st.session_state:
@@ -281,7 +281,7 @@ def get_ai_response(messages, turn, has_image):
 # ----------------------------------------------------
 if not st.session_state.system_started:
     # ── 入力設定画面 ──
-    st.subheader("📐 ゼミ議論の条件設定")
+    st.subheader("📐 問題の設定")
     
     choice = st.radio("数学問題の入力形式を選択してください", ("テキスト直接入力", "PNG画像をアップロード"))
     
