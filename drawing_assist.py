@@ -28,6 +28,8 @@ from collections import Counter
 
 import numpy as np
 import streamlit as st
+
+import experiment_log as ex   # 画像のログ（log_image）に使う
 from PIL import Image, ImageDraw, ImageOps
 
 try:
@@ -43,7 +45,7 @@ except Exception:                      # 未インストールでも本体が落
 CANVAS_W, CANVAS_H = 720, 460
 SHOW_TOOLBAR = True            # 元に戻す・やり直し・全消去（白板の「消す」に当たる）
 PHOTO_MAX_SIDE = 1024          # 写真は、長い辺をこの長さに縮める（APIの費用と待ち時間を抑える）
-LOG_THUMBNAIL_TO_SHEET = True  # 提出した図の縮小画像を、スプレッドシートにも残す
+LOG_THUMBNAIL_TO_SHEET = True  # 提出した図を、スプレッドシートにも画像として残す（見やすい大きさで、複数行に分けて）
 THUMB_W = 480
 SNAPSHOT_DIR = None            # 例: "drawing_logs" にすると、提出した図をファイルにも保存する
 MAX_EVENTS_IN_SUMMARY = 200
@@ -498,10 +500,9 @@ def register_submission(img, source, result, log_to_sheet):
                              "figure_check": {k: v for k, v in result.items() if k != "_usage"},
                              "metrics": m}, ensure_ascii=False),
                  usage=result.get("_usage"), turn=s.get("current_turn", "-"))
-    if LOG_THUMBNAIL_TO_SHEET:
-        b64 = _thumb_b64(img_bytes)
-        if b64:
-            log_to_sheet("DRAWING_IMAGE", f"attempt={s.fig_attempts};jpeg_base64={b64}", turn=s.get("current_turn", "-"))
+    if LOG_THUMBNAIL_TO_SHEET:      # 提出した図を、画像として残す（IMAGE_META／IMAGE_CHUNK。復元は export_images.py）
+        ex.log_image(log_to_sheet, "learner_figure", img_bytes,
+                     label=f"attempt={s.fig_attempts};source={source}", turn=s.get("current_turn", "-"))
     if SNAPSHOT_DIR:
         try:
             os.makedirs(SNAPSHOT_DIR, exist_ok=True)
