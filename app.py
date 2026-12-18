@@ -14,8 +14,8 @@ from math_format import format_math_formulas  # 数式の表示の補正（同�
 # ----------------------------------------------------
 # 1. ページ初期設定
 # ----------------------------------------------------
-st.set_page_config(page_title="数学問題解決の学習支援", layout="wide")
-st.title("数学問題解決の学習支援")
+st.set_page_config(page_title="数学問題解決の学習", layout="wide")
+st.title("数学問題解決の学習")
 
 # セッション状態の初期化
 if "messages_A" not in st.session_state:
@@ -84,6 +84,7 @@ def log_to_sheet(speaker, content, usage=None, turn="-"):
             
             row = [timestamp, MODEL, turn, speaker, content, p_tok, c_tok, t_tok] + ex.row_extras(speaker)
             worksheet.append_row(row)
+            ex.flag_ai_figure(log_to_sheet, speaker, content, turn)   # AIが図のようなものを出したら目印を残す
         except Exception as e:
             st.sidebar.warning(f"スプレッドシート記録エラー: {e}")
 
@@ -392,6 +393,9 @@ else:
         if st.session_state.is_geometry:
             st.success("📐 図形問題：学習者が図を用意します")
             
+        if not st.session_state.is_finished and st.button("課題を終了する"):
+            st.session_state.is_finished = True   # 終了処理（ログ記録）は、下の「is_finished」の分岐で行われる
+            st.rerun()
         if st.button("セッションを初期化"):
             reset_session()
             st.rerun()
@@ -402,7 +406,7 @@ else:
         st.stop()
 
     # メインエリア（議論ログ表示）
-    st.subheader("💬 議論ログ")
+    st.subheader("💬 やりとり")
     
     for log in st.session_state.discussion_log:
         with st.chat_message(log["role"]):
@@ -425,10 +429,10 @@ else:
     # 議論終了時の処理
     if st.session_state.is_finished:
         st.balloons()
-        st.success("🤝 議論が完了しました！お疲れ様でした。")
+        st.success("🤝 課題を終了しました。お疲れ様でした。")
         da.log_summary_once(log_to_sheet)  # 作図の全体の記録をスプレッドシートに残す
         ex.log_task_end_once(log_to_sheet, "finished")  # 課題の終了を記録
-        if st.button("🔄 次の新しい問題を解く"):
+        if st.button("🔄 次の課題へ"):
             reset_session()
             st.rerun()
     else:
