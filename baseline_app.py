@@ -24,8 +24,8 @@ from math_format import format_math_formulas  # 数式の表示の補正。提�
 # ----------------------------------------------------
 # 1. ページ初期設定
 # ----------------------------------------------------
-st.set_page_config(page_title="数学問題解決の学習支援", layout="wide")
-st.title("数学問題解決の学習支援")
+st.set_page_config(page_title="数学問題解決の学習", layout="wide")
+st.title("数学問題解決の学習")
 
 SESSION_DEFAULTS = {
     "messages": [],            # APIに渡す会話の履歴
@@ -90,6 +90,7 @@ def log_to_sheet(speaker, content, usage=None, turn="-"):
             
             row = [timestamp, MODEL, turn, speaker, content, p_tok, c_tok, t_tok] + ex.row_extras(speaker)
             worksheet.append_row(row)
+            ex.flag_ai_figure(log_to_sheet, speaker, content, turn)   # AIが図のようなものを出したら目印を残す
         except Exception as e:
             st.sidebar.warning(f"スプレッドシート記録エラー: {e}")
 
@@ -161,7 +162,7 @@ def first_user_content():
 # ----------------------------------------------------
 if not st.session_state.system_started:
     # ── 入力設定画面（提案システムと同じ） ──
-    st.subheader("📐 問題の条件設定")
+    st.subheader("📐 問題の設定")
 
     choice = st.radio("数学問題の入力形式を選択してください", ("テキスト直接入力", "PNG画像をアップロード"))
 
@@ -286,7 +287,7 @@ else:
         st.rerun()
 
     # 会話の表示
-    st.subheader("💬 会話")
+    st.subheader("💬 やりとり")
     for log in st.session_state.discussion_log:
         with st.chat_message(log["role"]):
             st.markdown(f"**{log['speaker']}**")
