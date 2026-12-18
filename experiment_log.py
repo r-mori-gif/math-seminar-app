@@ -24,8 +24,14 @@ APP_VERSION = "exp-2026-12-v3"          # コードを変えたら更新する�
 REQUIRE_PARTICIPANT_ID = True           # True: 参加者IDがないと開始できない
 CONDITION_PROPOSED = "提案システム"
 CONDITION_BASELINE = "従来の生成AI（単一解答）"
+CONDITION_UNAIDED = "自力（AIなし）"        # 解答提出アプリ（solution_app.py）の条件名
 LOG_SHEET_NAME = "シート2"               # ログを書くタブの名前
 PID_PATTERN = re.compile(r"^[A-Z0-9_-]{1,20}$")
+
+# 画像をシートに残すときの設定（1セルは約5万字まで → base64を45,000字ずつに分けて、複数行に書く）
+IMAGE_MAX_SIDE = 1280        # 長辺の最大ピクセル数
+IMAGE_CHUNK_CHARS = 45000
+IMAGE_MAX_CHUNKS = 8         # 1枚あたり最大8行（約27万バイトのJPEG）
 
 # シートの列（A〜H は、もとの列。I〜P を追加）
 BASE_COLUMNS = ["timestamp", "model", "turn", "speaker", "content",
@@ -72,6 +78,7 @@ def render_participant_form(condition):
                         value=int(s.get("exp_next_task_no", 1)), step=1, key="exp_in_task")
     with c3:
         st.text_input("問題ID（任意。例: A1）", key="exp_in_problem")
+    # 実験条件は、参加者の画面には出さない（ログの condition 列にだけ記録する）
 
 
 def participant_ok():
@@ -125,6 +132,12 @@ def event_type(speaker):
         return "problem"
     if sp.startswith("DRAWING_"):
         return "drawing"
+    if sp.startswith("IMAGE_"):
+        return "image"
+    if sp.startswith("AI_FIGURE"):
+        return "ai_figure_flag"
+    if sp.startswith("SOLUTION_"):
+        return "solution"
     if sp.startswith("TASK_"):
         return "task"
     if sp.startswith("API_"):
@@ -158,6 +171,8 @@ def log_task_start(log_to_sheet, problem_text, is_geom, has_image):
         "app_version": APP_VERSION, "prompt_hash": meta.get("prompt_hash"), "model": meta.get("model"),
         "started_at": datetime.datetime.fromtimestamp(meta.get("started_at", time.time())).isoformat(timespec="seconds"),
     }, ensure_ascii=False), turn=s.get("current_turn", "-"))
+    if has_image and s.get("image_bytes"):                  # 画像で入力された問題文も、残す
+        log_image(log_to_sheet, "problem_image", s.image_bytes, label="problem", turn=s.get("current_turn", "-"))
 
 
 def log_task_end_once(log_to_sheet, reason):
@@ -182,3 +197,98 @@ def log_task_end_once(log_to_sheet, reason):
                           "source_last": s.get("fig_source")}
     meta["end_logged"] = True
     log_to_sheet("TASK_END", json.dumps(info, ensure_ascii=False), turn=s.get("current_turn", "-"))
+
+
+# ----------------------------------------------------
+# 画像のログ（学習者が描いた図・撮った写真・手書きの解答など）
+# ----------------------------------------------------
+def _encode_image(img_bytes, max_side=IMAGE_MAX_SIDE, limit=IMAGE_CHUNK_CHARS * IMAGE_MAX_CHUNKS):
+    """画像を、向きを直して縮小し、JPEG→base64にする。上限に収まるまで、画質→大きさの順に下げる。"""
+    import base64
+    import io
+    from PIL import Image, ImageOps
+    img = Image.open(io.BytesIO(img_bytes))
+    img = ImageOps.exif_transpose(img)
+    if img.mode in ("RGBA", "LA", "P"):
+        img = img.convert("RGBA")
+        bg = Image.new("RGB", img.size, (255, 255, 255))
+        bg.paste(img, mask=img.split()[3])
+        img = bg
+    else:
+        img = img.convert("RGB")
+    side = max_side
+    while side >= 320:
+        cur = img
+        if max(img.size) > side:
+            k = side / max(img.size)
+            cur = img.resize((max(1, int(img.width * k)), max(1, int(img.height * k))))
+        for q in (85, 70, 55, 40):
+            buf = io.BytesIO()
+            cur.save(buf, format="JPEG", quality=q, optimize=True)
+            b64 = base64.b64encode(buf.getvalue()).decode()
+            if len(b64) <= limit:
+                return b64, cur.size, len(buf.getvalue())
+        side = int(side * 0.8)
+    return None
+
+
+def log_image(log_to_sheet, kind, img_bytes, label="", turn="-"):
+    """画像を、シート2に残す。
+    IMAGE_META 行（種類・大きさ・分割数）のあと、IMAGE_CHUNK 行に、base64を分割して書く。
+    復元は export_images.py で行う。kind 例: learner_figure / problem_image / handwritten_solution
+    成功したら image_id を返す。失敗しても、アプリは止めない。"""
+    try:
+        enc = _encode_image(img_bytes)
+        if enc is None:
+            raise ValueError("too large to encode")
+        b64, (w, h), nbytes = enc
+        image_id = hashlib.sha1(img_bytes).hexdigest()[:8]
+        chunks = [b64[i:i + IMAGE_CHUNK_CHARS] for i in range(0, len(b64), IMAGE_CHUNK_CHARS)]
+        log_to_sheet("IMAGE_META", json.dumps({"image_id": image_id, "kind": kind, "label": label, "width": w,
+                                               "height": h, "jpeg_bytes": nbytes, "chunks": len(chunks)},
+                                              ensure_ascii=False), turn=turn)
+        for i, c in enumerate(chunks, 1):
+            log_to_sheet("IMAGE_CHUNK", f"{image_id}|{i}/{len(chunks)}|{c}", turn=turn)
+        return image_id
+    except Exception as e:
+        try:
+            log_to_sheet("IMAGE_ERROR", json.dumps({"kind": kind, "label": label, "error": f"{type(e).__name__}: {e}"},
+                                                   ensure_ascii=False), turn=turn)
+        except Exception:
+            pass
+        return None
+
+
+# ----------------------------------------------------
+# AIが「図のようなもの」を出力したときの目印
+# ----------------------------------------------------
+_AI_SPEAKERS = ("アキト", "ハルタ", "生成AI")
+_ASCII_ART = re.compile(r"[┌┐└┘├┤┬┴┼─│]|\+[-=]{2,}|/\s*\\|\\\s*/")
+
+
+def detect_ai_figure(content):
+    """AIの発言に、図のようなもの（コード・SVG・画像・文字で描いた図）が含まれるかを調べる。種類のリストを返す。"""
+    text = content or ""
+    kinds = []
+    if "```" in text:
+        kinds.append("code_block")
+    if re.search(r"matplotlib|plt\.|import numpy", text):
+        kinds.append("plot_code")
+    if re.search(r"<svg|<img|!\[[^\]]*\]\(", text):
+        kinds.append("svg_or_image_markup")
+    if len([ln for ln in text.splitlines() if _ASCII_ART.search(ln)]) >= 2:
+        kinds.append("ascii_figure")
+    return kinds
+
+
+def flag_ai_figure(log_to_sheet, speaker, content, turn="-"):
+    """AIの発言に図のようなものがあれば、AI_FIGURE_FLAG 行を残す（本文は、元の発言の行にそのまま残っている）。"""
+    try:
+        if not str(speaker).startswith(_AI_SPEAKERS):
+            return
+        kinds = detect_ai_figure(content)
+        if kinds:
+            log_to_sheet("AI_FIGURE_FLAG", json.dumps({"speaker": str(speaker), "kinds": kinds,
+                                                       "excerpt": (content or "")[:300]}, ensure_ascii=False), turn=turn)
+    except Exception:
+        pass
